@@ -1,0 +1,849 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SteamDB 玩家商店與社群前台</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            steam: {
+              dark: '#171a21',
+              navy: '#1b2838',
+              card: '#2a475e',
+              hover: '#3d6c8e',
+              blue: '#66c0f4',
+              green: '#a4d007',
+              muted: '#8f98a0'
+            }
+          }
+        }
+      }
+    };
+  </script>
+</head>
+<body class="bg-steam-navy text-slate-100 min-h-screen flex flex-col font-sans selection:bg-steam-blue selection:text-steam-dark">
+
+  <!-- 頂部導覽列 -->
+  <header class="bg-steam-dark border-b border-slate-800 sticky top-0 z-40 shadow-lg">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <!-- Brand + 分頁導覽 -->
+      <div class="flex items-center gap-6">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-lg bg-gradient-to-br from-steam-blue to-blue-700 flex items-center justify-center font-black text-steam-dark text-lg shadow">
+            S
+          </div>
+          <div>
+            <h1 class="font-bold text-base sm:text-lg tracking-wide text-white leading-tight">STEAM STOREFRONT</h1>
+            <p class="text-[11px] text-steam-blue">Google Sheet 即時連線前台</p>
+          </div>
+        </div>
+
+        <nav class="flex items-center gap-1 sm:gap-2">
+          <button onclick="switchTab('store')" id="nav-store" class="nav-btn px-3 py-1.5 rounded-lg text-sm font-semibold bg-steam-card text-steam-blue transition cursor-pointer">
+            商店大廳
+          </button>
+          <button onclick="switchTab('library')" id="nav-library" class="nav-btn px-3 py-1.5 rounded-lg text-sm font-semibold text-slate-300 hover:bg-slate-800 transition cursor-pointer">
+            我的收藏庫
+          </button>
+          <button onclick="switchTab('community')" id="nav-community" class="nav-btn px-3 py-1.5 rounded-lg text-sm font-semibold text-slate-300 hover:bg-slate-800 transition cursor-pointer">
+            社群中心
+          </button>
+        </nav>
+      </div>
+
+      <!-- 右側：切換玩家 / 同步狀態 / 後台連結 -->
+      <div class="flex items-center gap-2.5 flex-wrap">
+        <!-- 當前登入玩家選擇器 -->
+        <div class="flex items-center gap-1.5 bg-slate-900/90 border border-slate-700 rounded-lg px-2.5 py-1">
+          <span class="text-xs text-steam-muted">玩家帳號：</span>
+          <select id="player-selector" onchange="onPlayerChange(this.value)" class="bg-transparent text-xs sm:text-sm text-steam-blue font-semibold focus:outline-none cursor-pointer">
+            <option value="">載入中...</option>
+          </select>
+        </div>
+
+        <!-- 手動重新同步按鈕 -->
+        <button onclick="syncFromGoogleSheet(false)" id="sync-btn" class="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-medium flex items-center gap-1.5 transition cursor-pointer">
+          <span id="sync-dot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+          <span id="sync-label">連線中...</span>
+        </button>
+
+        <!-- 設定 API URL -->
+        <button onclick="openConfigModal()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs transition cursor-pointer" title="設定 Apps Script Web App URL">
+          API 設定
+        </button>
+
+        <!-- 返回資料庫管理後台（寫死 GitHub Pages 網址） -->
+        <a id="admin-dashboard-link" href="https://brianlo733.github.io/steamdb-relational-admin-dashboard/" class="px-2.5 py-1.5 rounded-lg bg-steam-card hover:bg-steam-hover text-white text-xs font-medium transition">
+          資料庫後台 →
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主內容區 -->
+  <main class="max-w-7xl w-full mx-auto px-4 py-6 flex-1">
+
+    <!-- ==================== 分頁 1：商店大廳 ==================== -->
+    <section id="tab-store" class="space-y-6">
+      <!-- 搜尋與分類列 -->
+      <div class="bg-steam-dark/80 border border-slate-800 rounded-xl p-4 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+        <div class="relative flex-1">
+          <input id="store-search" type="text" oninput="renderStore()" placeholder="搜尋遊戲名稱、ID 或簡介..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-steam-blue" />
+        </div>
+        <div class="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0" id="category-pills">
+          <!-- 動態產生分類按鈕 -->
+        </div>
+      </div>
+
+      <!-- 數據摘要條 -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div class="bg-steam-dark/70 border border-slate-800 rounded-xl p-3.5">
+          <div class="text-xs text-steam-muted">上架遊戲總數</div>
+          <div id="stat-games" class="text-2xl font-bold text-white mt-0.5">0</div>
+        </div>
+        <div class="bg-steam-dark/70 border border-slate-800 rounded-xl p-3.5">
+          <div class="text-xs text-steam-muted">開發商數量</div>
+          <div id="stat-devs" class="text-2xl font-bold text-steam-blue mt-0.5">0</div>
+        </div>
+        <div class="bg-steam-dark/70 border border-slate-800 rounded-xl p-3.5">
+          <div class="text-xs text-steam-muted">玩家評價紀錄</div>
+          <div id="stat-ratings" class="text-2xl font-bold text-steam-green mt-0.5">0</div>
+        </div>
+        <div class="bg-steam-dark/70 border border-slate-800 rounded-xl p-3.5">
+          <div class="text-xs text-steam-muted">社群貼文數</div>
+          <div id="stat-posts" class="text-2xl font-bold text-amber-300 mt-0.5">0</div>
+        </div>
+      </div>
+
+      <!-- 遊戲卡片網格 -->
+      <div id="store-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <!-- 動態產生遊戲卡片 -->
+      </div>
+    </section>
+
+    <!-- ==================== 分頁 2：我的收藏庫與玩家中心 ==================== -->
+    <section id="tab-library" class="hidden space-y-6">
+      <!-- 玩家個人檔案橫幅 -->
+      <div id="player-profile-banner" class="bg-gradient-to-r from-steam-dark to-steam-card border border-slate-700/70 rounded-xl p-5 flex flex-col md:flex-row justify-between gap-4">
+        <!-- 動態渲染 -->
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- 左側 2 欄：遊玩紀錄 + 願望清單 -->
+        <div class="lg:col-span-2 space-y-6">
+          <div class="bg-steam-dark/80 border border-slate-800 rounded-xl p-5">
+            <h2 class="text-base font-bold text-steam-blue mb-3">近期遊玩紀錄 (PLAY_HISTORY)</h2>
+            <div id="player-history-list" class="space-y-2.5"></div>
+          </div>
+
+          <div class="bg-steam-dark/80 border border-slate-800 rounded-xl p-5">
+            <h2 class="text-base font-bold text-amber-300 mb-3">我的願望清單 (WISHLIST)</h2>
+            <div id="player-wishlist" class="space-y-2.5"></div>
+          </div>
+        </div>
+
+        <!-- 右側 1 欄：硬體規格 + 好友名單 + 推薦 -->
+        <div class="space-y-6">
+          <div class="bg-steam-dark/80 border border-slate-800 rounded-xl p-5">
+            <h2 class="text-base font-bold text-emerald-300 mb-3">我的電腦規格 (PLAYER_SPEC)</h2>
+            <div id="player-specs-list" class="space-y-2 text-sm"></div>
+          </div>
+
+          <div class="bg-steam-dark/80 border border-slate-800 rounded-xl p-5">
+            <h2 class="text-base font-bold text-sky-300 mb-3">好友列表 (FRIENDSHIP)</h2>
+            <div id="player-friends-list" class="space-y-2 text-sm"></div>
+          </div>
+
+          <div class="bg-steam-dark/80 border border-slate-800 rounded-xl p-5">
+            <h2 class="text-base font-bold text-purple-300 mb-3">遊戲推薦紀錄 (RECOMMENDATION)</h2>
+            <div id="player-rec-list" class="space-y-2 text-sm"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 分頁 3：社群中心 ==================== -->
+    <section id="tab-community" class="hidden space-y-6">
+      <!-- 發表新貼文表單 -->
+      <div class="bg-steam-dark/90 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-base font-bold text-steam-blue mb-3">發佈新社群貼文（即時寫入 Google Sheet `COMMUNITY`）</h2>
+        <form onsubmit="submitCommunityPost(event)" class="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <div>
+            <label class="block text-xs text-steam-muted mb-1">關聯遊戲 (GAME_ID)</label>
+            <select id="post-game-select" required class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-steam-blue"></select>
+          </div>
+          <div class="md:col-span-2">
+            <label class="block text-xs text-steam-muted mb-1">貼文標題 / 內容</label>
+            <input id="post-content-input" type="text" required placeholder="分享遊戲心得、攻略或討論..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-steam-blue" />
+          </div>
+          <div class="flex items-end">
+            <button type="submit" class="w-full py-2 px-4 rounded-lg bg-steam-blue hover:bg-sky-400 text-steam-dark font-bold text-sm transition cursor-pointer">
+              發佈貼文
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- 貼文列表 -->
+      <div id="community-feed" class="space-y-4"></div>
+    </section>
+
+  </main>
+
+  <!-- ==================== 遊戲詳情 Modal ==================== -->
+  <div id="game-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-steam-dark border border-slate-700 rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5 shadow-2xl">
+      <div class="flex items-start justify-between gap-4 border-b border-slate-800 pb-4">
+        <div>
+          <span id="modal-game-id" class="text-xs font-mono text-steam-blue bg-steam-card/60 px-2 py-0.5 rounded"></span>
+          <h2 id="modal-game-title" class="text-2xl font-bold text-white mt-1"></h2>
+          <p id="modal-game-meta" class="text-xs text-steam-muted mt-1"></p>
+        </div>
+        <button onclick="closeGameModal()" class="text-slate-400 hover:text-white text-xl font-bold px-2 cursor-pointer">✕</button>
+      </div>
+
+      <div id="modal-game-body" class="space-y-4 text-sm"></div>
+    </div>
+  </div>
+
+  <!-- ==================== API 設定 Modal ==================== -->
+  <div id="config-modal" class="hidden fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+    <div class="bg-steam-dark border border-slate-700 rounded-xl max-w-lg w-full p-5 space-y-4">
+      <h3 class="text-lg font-bold text-white">設定 Google Apps Script Web App URL</h3>
+      <p class="text-xs text-steam-muted leading-relaxed">
+        貼上你部署好的 Google Apps Script 網址（結尾為 <code class="text-steam-blue">/exec</code>）。如果同一個網站已有後台設定過，會自動共用。
+      </p>
+      <input id="api-url-input" type="url" placeholder="https://script.google.com/macros/s/...../exec" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-steam-blue" />
+      <div class="flex justify-end gap-2">
+        <button onclick="closeConfigModal()" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs cursor-pointer">取消</button>
+        <button onclick="saveApiUrl()" class="px-4 py-1.5 rounded-lg bg-steam-blue text-steam-dark font-bold text-xs cursor-pointer">儲存並立即連線</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast 通知 -->
+  <div id="toast" class="hidden fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-lg shadow-lg text-sm font-medium border"></div>
+
+  <script>
+    // 16 張資料表清單
+    const TABLE_NAMES = [
+      "DEVELOPER", "CATEGORY", "PLAYER", "PLAYER_SPEC", "FRIENDSHIP",
+      "GAME", "GAME_CATEGORY", "DLC", "AWARD", "SYSTEM_REQUIREMENT",
+      "RATING", "RECOMMENDATION", "PLAY_HISTORY", "WISHLIST",
+      "COMMUNITY", "COMMUNITY_RESOURCE"
+    ];
+
+    const HARDCODED_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbwRBdPvpFk6kHqTzYEInbE54u25tvCNl5INLI75_C0FBZZ1omXD3bT4KqDdznJSfdruWA/exec";
+    const HARDCODED_ADMIN_DASHBOARD_URL = "https://brianlo733.github.io/steamdb-relational-admin-dashboard/";
+
+    document.getElementById("admin-dashboard-link").href = HARDCODED_ADMIN_DASHBOARD_URL;
+
+    let apiUrl = localStorage.getItem("steam_erd_gas_url") || HARDCODED_WEB_APP_URL;
+    let db = {};
+    TABLE_NAMES.forEach(t => db[t] = []);
+
+    let currentPlayerId = "";
+    let selectedCategory = "ALL";
+
+    // 工具：智能搵欄位值（兼容唔同命名習慣，例如 GAME_NAME / TITLE / NAME）
+    function pickField(row, candidates, fallback = "") {
+      if (!row) return fallback;
+      const keys = Object.keys(row);
+      for (const cand of candidates) {
+        const exact = keys.find(k => k.toUpperCase() === cand.toUpperCase());
+        if (exact && row[exact] !== undefined && String(row[exact]).trim() !== "") {
+          return String(row[exact]).trim();
+        }
+      }
+      for (const cand of candidates) {
+        const partial = keys.find(k => k.toUpperCase().includes(cand.toUpperCase()));
+        if (partial && row[partial] !== undefined && String(row[partial]).trim() !== "") {
+          return String(row[partial]).trim();
+        }
+      }
+      return fallback;
+    }
+
+    function showToast(msg, isError = false) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.className = `fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-lg shadow-lg text-sm font-medium border transition ${
+        isError
+          ? "bg-rose-950/95 border-rose-500 text-rose-200"
+          : "bg-slate-900/95 border-steam-blue text-steam-blue"
+      }`;
+      el.classList.remove("hidden");
+      clearTimeout(el._timer);
+      el._timer = setTimeout(() => el.classList.add("hidden"), 3500);
+    }
+
+    function updateSyncIndicator(state, text) {
+      const dot = document.getElementById("sync-dot");
+      const label = document.getElementById("sync-label");
+      label.textContent = text;
+      dot.className = "w-2 h-2 rounded-full " + (
+        state === "ok" ? "bg-emerald-400" :
+        state === "loading" ? "bg-amber-400 animate-ping" : "bg-rose-500"
+      );
+    }
+
+    // 從 Google Sheet 拉取全部 16 張資料表
+    async function syncFromGoogleSheet(silent = true) {
+      if (!apiUrl) {
+        updateSyncIndicator("err", "未設定 API 網址");
+        if (!silent) openConfigModal();
+        return;
+      }
+
+      updateSyncIndicator("loading", "同步中...");
+      try {
+        const res = await fetch(apiUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            action: "readAllTables",
+            tableNames: TABLE_NAMES
+          })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          updateSyncIndicator("err", "讀取失敗");
+          if (!silent) showToast("同步失敗：" + data.error, true);
+          return;
+        }
+
+        const tables = data.tables || {};
+        TABLE_NAMES.forEach(t => {
+          db[t] = Array.isArray(tables[t]) ? tables[t] : [];
+        });
+
+        updateSyncIndicator("ok", "已連線 Google Sheet");
+        initPlayerSelector();
+        renderAllViews();
+        if (!silent) showToast("已成功從 Google Sheet 更新最新資料！");
+      } catch (err) {
+        updateSyncIndicator("err", "連線錯誤");
+        if (!silent) showToast("無法連線至後端：" + err.message, true);
+      }
+    }
+
+    // 寫入單筆資料到 Google Sheet
+    async function insertToGoogleSheet(tableName, record) {
+      if (!apiUrl) {
+        openConfigModal();
+        return false;
+      }
+      try {
+        const res = await fetch(apiUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            action: "insert",
+            tableName,
+            record
+          })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          showToast("寫入失敗：" + data.error, true);
+          return false;
+        }
+        await syncFromGoogleSheet(true);
+        return true;
+      } catch (err) {
+        showToast("寫入連線失敗：" + err.message, true);
+        return false;
+      }
+    }
+
+    // 刪除資料（例如移除願望清單）
+    async function deleteFromGoogleSheet(tableName, record, pkKeys) {
+      if (!apiUrl) return false;
+      try {
+        const res = await fetch(apiUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            action: "delete",
+            tableName,
+            record,
+            pkKeys
+          })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          showToast("刪除失敗：" + data.error, true);
+          return false;
+        }
+        await syncFromGoogleSheet(true);
+        return true;
+      } catch (err) {
+        showToast("刪除連線失敗：" + err.message, true);
+        return false;
+      }
+    }
+
+    // 初始化玩家下拉選單
+    function initPlayerSelector() {
+      const sel = document.getElementById("player-selector");
+      const players = db.PLAYER || [];
+      if (players.length === 0) {
+        sel.innerHTML = `<option value="">(無玩家資料)</option>`;
+        currentPlayerId = "";
+        return;
+      }
+      if (!currentPlayerId || !players.some(p => pickField(p, ["PLA_ID"]) === currentPlayerId)) {
+        currentPlayerId = pickField(players[0], ["PLA_ID"]);
+      }
+      sel.innerHTML = players.map(p => {
+        const id = pickField(p, ["PLA_ID"]);
+        const name = pickField(p, ["PLA_NAME", "USERNAME", "NAME"], id);
+        return `<option value="${id}" ${id === currentPlayerId ? "selected" : ""}>${name} (${id})</option>`;
+      }).join("");
+    }
+
+    function onPlayerChange(val) {
+      currentPlayerId = val;
+      renderAllViews();
+    }
+
+    // 分頁切換
+    function switchTab(tab) {
+      ["store", "library", "community"].forEach(t => {
+        document.getElementById(`tab-${t}`).classList.toggle("hidden", t !== tab);
+        const btn = document.getElementById(`nav-${t}`);
+        if (t === tab) {
+          btn.className = "nav-btn px-3 py-1.5 rounded-lg text-sm font-semibold bg-steam-card text-steam-blue transition cursor-pointer";
+        } else {
+          btn.className = "nav-btn px-3 py-1.5 rounded-lg text-sm font-semibold text-slate-300 hover:bg-slate-800 transition cursor-pointer";
+        }
+      });
+    }
+
+    function renderAllViews() {
+      renderStats();
+      renderCategoryPills();
+      renderStore();
+      renderLibrary();
+      renderCommunity();
+    }
+
+    function renderStats() {
+      document.getElementById("stat-games").textContent = (db.GAME || []).length;
+      document.getElementById("stat-devs").textContent = (db.DEVELOPER || []).length;
+      document.getElementById("stat-ratings").textContent = (db.RATING || []).length;
+      document.getElementById("stat-posts").textContent = (db.COMMUNITY || []).length;
+    }
+
+    function renderCategoryPills() {
+      const container = document.getElementById("category-pills");
+      const cats = db.CATEGORY || [];
+      const pills = [{ id: "ALL", name: "全部分類" }, ...cats.map(c => ({
+        id: pickField(c, ["CAT_ID"]),
+        name: pickField(c, ["CAT_NAME", "NAME"], pickField(c, ["CAT_ID"]))
+      }))];
+
+      container.innerHTML = pills.map(p => `
+        <button onclick="selectCategory('${p.id}')" class="px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition cursor-pointer ${
+          selectedCategory === p.id
+            ? "bg-steam-blue text-steam-dark font-bold"
+            : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+        }">${p.name}</button>
+      `).join("");
+    }
+
+    function selectCategory(catId) {
+      selectedCategory = catId;
+      renderCategoryPills();
+      renderStore();
+    }
+
+    // 渲染商店大廳
+    function renderStore() {
+      const grid = document.getElementById("store-grid");
+      const keyword = (document.getElementById("store-search").value || "").toLowerCase().trim();
+      const games = db.GAME || [];
+
+      const filtered = games.filter(g => {
+        const gid = pickField(g, ["GAME_ID"]);
+        const title = pickField(g, ["GAME_NAME", "TITLE", "NAME"], gid).toLowerCase();
+        const desc = pickField(g, ["DESCRIPTION", "DESC", "GENRE"], "").toLowerCase();
+
+        if (keyword && !gid.toLowerCase().includes(keyword) && !title.includes(keyword) && !desc.includes(keyword)) {
+          return false;
+        }
+        if (selectedCategory !== "ALL") {
+          const links = (db.GAME_CATEGORY || []).filter(gc => pickField(gc, ["GAME_ID"]) === gid);
+          if (!links.some(gc => pickField(gc, ["CAT_ID"]) === selectedCategory)) return false;
+        }
+        return true;
+      });
+
+      if (filtered.length === 0) {
+        grid.innerHTML = `<div class="col-span-full text-center py-12 text-steam-muted bg-steam-dark/50 rounded-xl border border-slate-800">目前沒有符合條件的遊戲資料</div>`;
+        return;
+      }
+
+      grid.innerHTML = filtered.map(g => {
+        const gid = pickField(g, ["GAME_ID"]);
+        const title = pickField(g, ["GAME_NAME", "TITLE", "NAME"], gid);
+        const price = pickField(g, ["PRICE", "GAME_PRICE"], "免費 / 未定價");
+        const devId = pickField(g, ["DEV_ID"]);
+        const devObj = (db.DEVELOPER || []).find(d => pickField(d, ["DEV_ID"]) === devId);
+        const devName = devObj ? pickField(devObj, ["DEV_NAME", "NAME"], devId) : (devId || "未知開發商");
+        const desc = pickField(g, ["DESCRIPTION", "DESC"], "點擊查看完整遊戲詳情、系統需求與玩家評價。");
+
+        const catIds = (db.GAME_CATEGORY || []).filter(gc => pickField(gc, ["GAME_ID"]) === gid).map(gc => pickField(gc, ["CAT_ID"]));
+        const catNames = catIds.map(cid => {
+          const c = (db.CATEGORY || []).find(item => pickField(item, ["CAT_ID"]) === cid);
+          return c ? pickField(c, ["CAT_NAME", "NAME"], cid) : cid;
+        });
+
+        const ratings = (db.RATING || []).filter(r => pickField(r, ["GAME_ID"]) === gid);
+        const awards = (db.AWARD || []).filter(a => pickField(a, ["GAME_ID"]) === gid);
+        const inWishlist = (db.WISHLIST || []).some(w => pickField(w, ["PLA_ID"]) === currentPlayerId && pickField(w, ["GAME_ID"]) === gid);
+
+        return `
+          <div class="bg-steam-dark border border-slate-800 hover:border-steam-blue/60 rounded-xl overflow-hidden flex flex-col justify-between transition shadow-md">
+            <div class="p-5 space-y-3">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <span class="text-[11px] font-mono text-steam-blue">${gid}</span>
+                  <h3 class="text-lg font-bold text-white leading-snug">${title}</h3>
+                  <p class="text-xs text-steam-muted">開發商：${devName}</p>
+                </div>
+                <span class="px-2.5 py-1 rounded bg-steam-card text-steam-green font-bold text-xs whitespace-nowrap">
+                  ${isNaN(Number(price)) ? price : "HK$ " + price}
+                </span>
+              </div>
+
+              <p class="text-xs text-slate-300 line-clamp-2 leading-relaxed">${desc}</p>
+
+              <div class="flex flex-wrap gap-1.5">
+                ${catNames.map(cn => `<span class="px-2 py-0.5 rounded bg-slate-800 text-sky-300 text-[11px]">${cn}</span>`).join("")}
+                ${awards.length > 0 ? `<span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[11px]">🏆 ${awards.length} 項獎項</span>` : ""}
+              </div>
+            </div>
+
+            <div class="bg-slate-900/80 px-5 py-3 border-t border-slate-800 flex items-center justify-between gap-2">
+              <span class="text-xs text-steam-muted">💬 ${ratings.length} 則評價</span>
+              <div class="flex items-center gap-2">
+                <button onclick="toggleWishlist('${gid}')" class="px-2.5 py-1 rounded text-xs font-medium border transition cursor-pointer ${
+                  inWishlist
+                    ? "bg-amber-500/20 border-amber-400/50 text-amber-300"
+                    : "bg-slate-800 border-slate-700 text-slate-300 hover:text-white"
+                }">
+                  ${inWishlist ? "★ 已在願望清單" : "☆ 加入願望清單"}
+                </button>
+                <button onclick="openGameModal('${gid}')" class="px-3 py-1 rounded bg-steam-blue hover:bg-sky-400 text-steam-dark font-bold text-xs transition cursor-pointer">
+                  詳情
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    // 加入或移除願望清單
+    async function toggleWishlist(gameId) {
+      if (!currentPlayerId) {
+        showToast("請先在右上角選擇玩家帳號", true);
+        return;
+      }
+      const existing = (db.WISHLIST || []).find(
+        w => pickField(w, ["PLA_ID"]) === currentPlayerId && pickField(w, ["GAME_ID"]) === gameId
+      );
+
+      if (existing) {
+        const ok = await deleteFromGoogleSheet("WISHLIST", { PLA_ID: currentPlayerId, GAME_ID: gameId }, ["PLA_ID", "GAME_ID"]);
+        if (ok) showToast(`已從 ${currentPlayerId} 的願望清單移除 ${gameId}`);
+      } else {
+        const today = new Date().toISOString().slice(0, 10);
+        const sample = (db.WISHLIST || [])[0] || {};
+        const dateKey = Object.keys(sample).find(k => k.toUpperCase().includes("DATE")) || "ADD_DATE";
+        const ok = await insertToGoogleSheet("WISHLIST", {
+          PLA_ID: currentPlayerId,
+          GAME_ID: gameId,
+          [dateKey]: today
+        });
+        if (ok) showToast(`已將 ${gameId} 加入願望清單並同步至 Google Sheet！`);
+      }
+    }
+
+    // 遊戲詳情彈窗
+    function openGameModal(gameId) {
+      const game = (db.GAME || []).find(g => pickField(g, ["GAME_ID"]) === gameId);
+      if (!game) return;
+
+      const title = pickField(game, ["GAME_NAME", "TITLE", "NAME"], gameId);
+      const release = pickField(game, ["RELEASE_DATE", "DATE"], "未標明");
+      const price = pickField(game, ["PRICE"], "未定價");
+
+      document.getElementById("modal-game-id").textContent = gameId;
+      document.getElementById("modal-game-title").textContent = title;
+      document.getElementById("modal-game-meta").textContent = `發行日期：${release} ｜ 價格：${price}`;
+
+      const dlcs = (db.DLC || []).filter(d => pickField(d, ["GAME_ID"]) === gameId);
+      const reqs = (db.SYSTEM_REQUIREMENT || []).filter(s => pickField(s, ["GAME_ID"]) === gameId);
+      const ratings = (db.RATING || []).filter(r => pickField(r, ["GAME_ID"]) === gameId);
+      const awards = (db.AWARD || []).filter(a => pickField(a, ["GAME_ID"]) === gameId);
+
+      document.getElementById("modal-game-body").innerHTML = `
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="bg-slate-900/90 p-3.5 rounded-xl border border-slate-800">
+            <h4 class="font-bold text-steam-blue mb-2">擴充內容 (DLC: ${dlcs.length})</h4>
+            ${dlcs.length === 0 ? `<p class="text-xs text-steam-muted">暫無 DLC</p>` : dlcs.map(d => `
+              <div class="text-xs py-1 border-b border-slate-800/80 flex justify-between">
+                <span>${pickField(d, ["DLC_NAME", "NAME"], pickField(d, ["DLC_ID"]))}</span>
+                <span class="text-steam-green">${pickField(d, ["PRICE"], "")}</span>
+              </div>
+            `).join("")}
+          </div>
+
+          <div class="bg-slate-900/90 p-3.5 rounded-xl border border-slate-800">
+            <h4 class="font-bold text-amber-300 mb-2">獲得獎項 (AWARD: ${awards.length})</h4>
+            ${awards.length === 0 ? `<p class="text-xs text-steam-muted">暫無獎項紀錄</p>` : awards.map(a => `
+              <div class="text-xs py-1 border-b border-slate-800/80">
+                🏆 ${pickField(a, ["AWARD_NAME", "NAME"], pickField(a, ["AWARD_ID"]))} (${pickField(a, ["YEAR", "AWARD_YEAR"], "")})
+              </div>
+            `).join("")}
+          </div>
+        </div>
+
+        <div class="bg-slate-900/90 p-3.5 rounded-xl border border-slate-800">
+          <h4 class="font-bold text-emerald-300 mb-2">系統配備需求 (SYSTEM_REQUIREMENT)</h4>
+          ${reqs.length === 0 ? `<p class="text-xs text-steam-muted">暫無系統需求資料</p>` : reqs.map(r => `
+            <div class="text-xs text-slate-300 grid grid-cols-2 sm:grid-cols-4 gap-2 py-1">
+              ${Object.entries(r).map(([k, v]) => `<div><span class="text-steam-muted">${k}:</span> ${v}</div>`).join("")}
+            </div>
+          `).join("")}
+        </div>
+
+        <div class="bg-slate-900/90 p-3.5 rounded-xl border border-slate-800 space-y-2">
+          <h4 class="font-bold text-sky-300">玩家評價 (RATING: ${ratings.length})</h4>
+          ${ratings.length === 0 ? `<p class="text-xs text-steam-muted">暫無評價</p>` : ratings.map(r => `
+            <div class="text-xs bg-steam-dark p-2.5 rounded-lg border border-slate-800">
+              <div class="flex justify-between text-steam-blue font-semibold mb-1">
+                <span>玩家：${pickField(r, ["PLA_ID"])}</span>
+                <span>評分：${pickField(r, ["SCORE", "RATING", "STAR"], "-")}</span>
+              </div>
+              <p class="text-slate-300">${pickField(r, ["COMMENT", "REVIEW", "CONTENT"], "")}</p>
+            </div>
+          `).join("")}
+        </div>
+      `;
+
+      document.getElementById("game-modal").classList.remove("hidden");
+    }
+
+    function closeGameModal() {
+      document.getElementById("game-modal").classList.add("hidden");
+    }
+
+    // 渲染玩家收藏庫與個人中心
+    function renderLibrary() {
+      const player = (db.PLAYER || []).find(p => pickField(p, ["PLA_ID"]) === currentPlayerId);
+      const banner = document.getElementById("player-profile-banner");
+
+      if (!player) {
+        banner.innerHTML = `<p class="text-sm text-steam-muted">尚未載入玩家資料，請確認 Google Sheet <strong>PLAYER</strong> 工作表。</p>`;
+        return;
+      }
+
+      const pName = pickField(player, ["PLA_NAME", "USERNAME", "NAME"], currentPlayerId);
+      const pEmail = pickField(player, ["PLA_EMAIL", "EMAIL"], "未提供電郵");
+      const pCountry = pickField(player, ["COUNTRY", "REGION"], "");
+
+      banner.innerHTML = `
+        <div>
+          <span class="text-xs font-mono text-steam-blue bg-steam-dark/80 px-2 py-0.5 rounded">${currentPlayerId}</span>
+          <h2 class="text-2xl font-bold text-white mt-1">${pName}</h2>
+          <p class="text-xs text-slate-300 mt-1">${pEmail} ${pCountry ? "｜ " + pCountry : ""}</p>
+        </div>
+        <div class="flex items-center gap-4 text-center">
+          <div class="bg-steam-dark/80 px-4 py-2 rounded-lg">
+            <div class="text-xs text-steam-muted">已遊玩遊戲</div>
+            <div class="text-xl font-bold text-white">${(db.PLAY_HISTORY || []).filter(h => pickField(h, ["PLA_ID"]) === currentPlayerId).length}</div>
+          </div>
+          <div class="bg-steam-dark/80 px-4 py-2 rounded-lg">
+            <div class="text-xs text-steam-muted">願望清單</div>
+            <div class="text-xl font-bold text-amber-300">${(db.WISHLIST || []).filter(w => pickField(w, ["PLA_ID"]) === currentPlayerId).length}</div>
+          </div>
+        </div>
+      `;
+
+      const histories = (db.PLAY_HISTORY || []).filter(h => pickField(h, ["PLA_ID"]) === currentPlayerId);
+      document.getElementById("player-history-list").innerHTML = histories.length === 0
+        ? `<p class="text-xs text-steam-muted">暫無遊玩紀錄</p>`
+        : histories.map(h => {
+            const gid = pickField(h, ["GAME_ID"]);
+            const gObj = (db.GAME || []).find(g => pickField(g, ["GAME_ID"]) === gid);
+            const gTitle = gObj ? pickField(gObj, ["GAME_NAME", "TITLE"], gid) : gid;
+            const hrs = pickField(h, ["HOURS", "PLAY_TIME", "DURATION"], "0");
+            return `
+              <div class="flex items-center justify-between bg-slate-900/90 px-3.5 py-2.5 rounded-lg border border-slate-800 text-xs">
+                <div>
+                  <span class="font-bold text-white">${gTitle}</span>
+                  <span class="text-steam-muted ml-2">(${gid})</span>
+                </div>
+                <span class="text-steam-blue font-semibold">總遊玩：${hrs} 小時</span>
+              </div>
+            `;
+          }).join("");
+
+      const wishes = (db.WISHLIST || []).filter(w => pickField(w, ["PLA_ID"]) === currentPlayerId);
+      document.getElementById("player-wishlist").innerHTML = wishes.length === 0
+        ? `<p class="text-xs text-steam-muted">願望清單目前為空</p>`
+        : wishes.map(w => {
+            const gid = pickField(w, ["GAME_ID"]);
+            const gObj = (db.GAME || []).find(g => pickField(g, ["GAME_ID"]) === gid);
+            const gTitle = gObj ? pickField(gObj, ["GAME_NAME", "TITLE"], gid) : gid;
+            return `
+              <div class="flex items-center justify-between bg-slate-900/90 px-3.5 py-2.5 rounded-lg border border-slate-800 text-xs">
+                <div>
+                  <span class="font-bold text-white">${gTitle}</span>
+                  <span class="text-steam-muted ml-2">(${gid})</span>
+                </div>
+                <button onclick="toggleWishlist('${gid}')" class="text-rose-400 hover:underline cursor-pointer">移除</button>
+              </div>
+            `;
+          }).join("");
+
+      const specs = (db.PLAYER_SPEC || []).filter(s => pickField(s, ["PLA_ID"]) === currentPlayerId);
+      document.getElementById("player-specs-list").innerHTML = specs.length === 0
+        ? `<p class="text-xs text-steam-muted">未登錄電腦規格</p>`
+        : specs.map(s => Object.entries(s).map(([k, v]) => `
+            <div class="flex justify-between border-b border-slate-800/80 py-1 text-xs">
+              <span class="text-steam-muted">${k}</span>
+              <span class="text-slate-200 font-medium">${v}</span>
+            </div>
+          `).join("")).join("");
+
+      const friends = (db.FRIENDSHIP || []).filter(f =>
+        Object.values(f).some(v => String(v).trim() === currentPlayerId)
+      );
+      document.getElementById("player-friends-list").innerHTML = friends.length === 0
+        ? `<p class="text-xs text-steam-muted">暫無好友紀錄</p>`
+        : friends.map(f => `<div class="text-xs bg-slate-900/80 px-3 py-2 rounded border border-slate-800">${Object.values(f).join(" ↔ ")}</div>`).join("");
+
+      const recs = (db.RECOMMENDATION || []).filter(r =>
+        Object.values(r).some(v => String(v).trim() === currentPlayerId)
+      );
+      document.getElementById("player-rec-list").innerHTML = recs.length === 0
+        ? `<p class="text-xs text-steam-muted">暫無推薦紀錄</p>`
+        : recs.map(r => `<div class="text-xs bg-slate-900/80 px-3 py-2 rounded border border-slate-800">${Object.entries(r).map(([k,v]) => `${k}: ${v}`).join(" ｜ ")}</div>`).join("");
+    }
+
+    // 渲染社群中心
+    function renderCommunity() {
+      const gameSel = document.getElementById("post-game-select");
+      gameSel.innerHTML = (db.GAME || []).map(g => {
+        const gid = pickField(g, ["GAME_ID"]);
+        const title = pickField(g, ["GAME_NAME", "TITLE"], gid);
+        return `<option value="${gid}">${title} (${gid})</option>`;
+      }).join("");
+
+      const feed = document.getElementById("community-feed");
+      const posts = db.COMMUNITY || [];
+
+      if (posts.length === 0) {
+        feed.innerHTML = `<div class="text-center py-10 text-steam-muted bg-steam-dark/50 rounded-xl border border-slate-800">目前尚無社群貼文</div>`;
+        return;
+      }
+
+      feed.innerHTML = [...posts].reverse().map(p => {
+        const postId = pickField(p, ["COM_POST_ID"]);
+        const plaId = pickField(p, ["PLA_ID"]);
+        const gameId = pickField(p, ["GAME_ID"]);
+        const content = pickField(p, ["CONTENT", "POST_CONTENT", "TITLE", "DESCRIPTION"], "(無文字內容)");
+        const date = pickField(p, ["POST_DATE", "CREATED_AT", "DATE"], "");
+
+        const resources = (db.COMMUNITY_RESOURCE || []).filter(r => pickField(r, ["COM_POST_ID"]) === postId);
+
+        return `
+          <article class="bg-steam-dark border border-slate-800 rounded-xl p-5 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="flex items-center gap-2">
+                <span class="font-mono text-steam-blue bg-steam-card/60 px-2 py-0.5 rounded">${postId}</span>
+                <span class="text-white font-semibold">作者：${plaId}</span>
+                <span class="text-steam-muted">討論遊戲：${gameId}</span>
+              </div>
+              <span class="text-steam-muted">${date}</span>
+            </div>
+            <p class="text-sm text-slate-200 leading-relaxed">${content}</p>
+            ${resources.length > 0 ? `
+              <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-3 space-y-1">
+                <div class="text-xs font-bold text-amber-300">附帶社群資源 (COMMUNITY_RESOURCE)：</div>
+                ${resources.map(res => `
+                  <div class="text-xs text-sky-300">📎 ${Object.entries(res).map(([k,v]) => `${k}: ${v}`).join(" ｜ ")}</div>
+                `).join("")}
+              </div>
+            ` : ""}
+          </article>
+        `;
+      }).join("");
+    }
+
+    // 發佈新貼文寫入 Google Sheet
+    async function submitCommunityPost(e) {
+      e.preventDefault();
+      if (!currentPlayerId) {
+        showToast("請先在右上角選擇玩家帳號", true);
+        return;
+      }
+      const gameId = document.getElementById("post-game-select").value;
+      const content = document.getElementById("post-content-input").value.trim();
+      if (!content) return;
+
+      const existingIds = (db.COMMUNITY || []).map(p => pickField(p, ["COM_POST_ID"]));
+      const nextNum = existingIds.length + 1;
+      const newPostId = "POST" + String(nextNum).padStart(3, "0");
+
+      const sample = (db.COMMUNITY || [])[0] || {};
+      const contentKey = Object.keys(sample).find(k => ["CONTENT", "POST_CONTENT", "TITLE", "DESCRIPTION"].includes(k.toUpperCase())) || "CONTENT";
+      const dateKey = Object.keys(sample).find(k => k.toUpperCase().includes("DATE")) || "POST_DATE";
+
+      const record = {
+        COM_POST_ID: newPostId,
+        PLA_ID: currentPlayerId,
+        GAME_ID: gameId,
+        [contentKey]: content,
+        [dateKey]: new Date().toISOString().slice(0, 10)
+      };
+
+      const ok = await insertToGoogleSheet("COMMUNITY", record);
+      if (ok) {
+        document.getElementById("post-content-input").value = "";
+        showToast(`貼文 ${newPostId} 已發佈並同步至 Google Sheet！`);
+      }
+    }
+
+    // API URL 設定彈窗
+    function openConfigModal() {
+      document.getElementById("api-url-input").value = apiUrl;
+      document.getElementById("config-modal").classList.remove("hidden");
+    }
+
+    function closeConfigModal() {
+      document.getElementById("config-modal").classList.add("hidden");
+    }
+
+    function saveApiUrl() {
+      const val = document.getElementById("api-url-input").value.trim();
+      if (!val) return;
+      apiUrl = val;
+      localStorage.setItem("steam_erd_gas_url", apiUrl);
+      closeConfigModal();
+      syncFromGoogleSheet(false);
+    }
+
+    // 啟動時自動同步 Google Sheet
+    syncFromGoogleSheet(true);
+  </script>
+</body>
+</html>
