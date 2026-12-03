@@ -89,12 +89,30 @@
 
     <!-- ==================== 分頁 1：商店大廳 ==================== -->
     <section id="tab-store" class="space-y-6">
-      <!-- 搜尋與分類列 -->
-      <div class="bg-steam-dark/80 border border-slate-800 rounded-xl p-4 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
-        <div class="relative flex-1">
-          <input id="store-search" type="text" oninput="renderStore()" placeholder="搜尋遊戲名稱、ID 或簡介..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-steam-blue" />
+      <!-- 搜尋、排序與分類列 -->
+      <div class="bg-steam-dark/80 border border-slate-800 rounded-xl p-4 space-y-3">
+        <div class="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+          <!-- 搜尋框 -->
+          <div class="relative flex-1">
+            <input id="store-search" type="text" oninput="renderStore()" placeholder="搜尋遊戲名稱、ID 或簡介..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-steam-blue" />
+          </div>
+
+          <!-- 排序方向選擇器 -->
+          <div class="flex items-center gap-2 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5">
+            <span class="text-xs text-steam-muted whitespace-nowrap">排序方向：</span>
+            <select id="store-sort" onchange="renderStore()" class="bg-transparent text-xs sm:text-sm text-steam-blue font-semibold focus:outline-none cursor-pointer">
+              <option value="DEFAULT" class="bg-slate-900 text-white">預設順序</option>
+              <option value="PRICE_ASC" class="bg-slate-900 text-white">💰 價格：最平優先（由低至高）</option>
+              <option value="PRICE_DESC" class="bg-slate-900 text-white">💎 價格：最貴優先（由高至低）</option>
+              <option value="RATING_DESC" class="bg-slate-900 text-white">⭐ 綜合評分：最高優先</option>
+              <option value="RATING_ASC" class="bg-slate-900 text-white">📉 綜合評分：最低優先</option>
+              <option value="AWARDS_DESC" class="bg-slate-900 text-white">🏆 獎項數量：最多優先</option>
+            </select>
+          </div>
         </div>
-        <div class="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0" id="category-pills">
+
+        <!-- 分類標籤 -->
+        <div class="flex items-center gap-2 overflow-x-auto pb-1" id="category-pills">
           <!-- 動態產生分類按鈕 -->
         </div>
       </div>
@@ -249,7 +267,7 @@
     let currentPlayerId = "";
     let selectedCategory = "ALL";
 
-    // 工具：智能搵欄位值（兼容唔同命名習慣，例如 GAME_NAME / TITLE / NAME）
+    // 工具：智能搵欄位值
     function pickField(row, candidates, fallback = "") {
       if (!row) return fallback;
       const keys = Object.keys(row);
@@ -266,6 +284,39 @@
         }
       }
       return fallback;
+    }
+
+    // 解析價格數值（免費／0 轉成 0，未知價錢回傳 null）
+    function parsePriceValue(rawPrice) {
+      if (rawPrice === undefined || rawPrice === null) return null;
+      const str = String(rawPrice).trim();
+      if (!str) return null;
+      if (str.includes("免費") || str.toLowerCase() === "free") return 0;
+      const cleaned = str.replace(/[^0-9.-]/g, "");
+      if (!cleaned || isNaN(Number(cleaned))) return null;
+      return Number(cleaned);
+    }
+
+    // 計算指定遊戲嘅綜合評分（平均分）同評價數量
+    function getGameRatingSummary(gameId) {
+      const ratings = (db.RATING || []).filter(r => pickField(r, ["GAME_ID"]) === gameId);
+      const numericScores = ratings
+        .map(r => {
+          const raw = pickField(r, ["SCORE", "RATING", "STAR", "POINT", "VALUE"], "");
+          const num = Number(String(raw).replace(/[^0-9.-]/g, ""));
+          return !raw || isNaN(num) ? null : num;
+        })
+        .filter(n => n !== null);
+
+      const avg = numericScores.length > 0
+        ? numericScores.reduce((sum, n) => sum + n, 0) / numericScores.length
+        : null;
+
+      return {
+        count: ratings.length,
+        avg,
+        avgText: avg !== null ? avg.toFixed(1) : "暫無評分"
+      };
     }
 
     function showToast(msg, isError = false) {
@@ -462,10 +513,11 @@
       renderStore();
     }
 
-    // 渲染商店大廳
+    // 渲染商店大廳（支援篩選 + 多方向排序）
     function renderStore() {
       const grid = document.getElementById("store-grid");
       const keyword = (document.getElementById("store-search").value || "").toLowerCase().trim();
+      const sortMode = document.getElementById("store-sort").value;
       const games = db.GAME || [];
 
       const filtered = games.filter(g => {
@@ -483,15 +535,65 @@
         return true;
       });
 
-      if (filtered.length === 0) {
+      // 按選擇嘅方向排序
+      const sorted = [...filtered].sort((a, b) => {
+        const gidA = pickField(a, ["GAME_ID"]);
+        const gidB = pickField(b, ["GAME_ID"]);
+
+        if (sortMode === "PRICE_ASC") {
+          const pA = parsePriceValue(pickField(a, ["PRICE", "GAME_PRICE"], ""));
+          const pB = parsePriceValue(pickField(b, ["PRICE", "GAME_PRICE"], ""));
+          const valA = pA === null ? Number.POSITIVE_INFINITY : pA;
+          const valB = pB === null ? Number.POSITIVE_INFINITY : pB;
+          return valA - valB;
+        }
+        if (sortMode === "PRICE_DESC") {
+          const pA = parsePriceValue(pickField(a, ["PRICE", "GAME_PRICE"], ""));
+          const pB = parsePriceValue(pickField(b, ["PRICE", "GAME_PRICE"], ""));
+          const valA = pA === null ? Number.NEGATIVE_INFINITY : pA;
+          const valB = pB === null ? Number.NEGATIVE_INFINITY : pB;
+          return valB - valA;
+        }
+        if (sortMode === "RATING_DESC") {
+          const rA = getGameRatingSummary(gidA).avg;
+          const rB = getGameRatingSummary(gidB).avg;
+          const valA = rA === null ? Number.NEGATIVE_INFINITY : rA;
+          const valB = rB === null ? Number.NEGATIVE_INFINITY : rB;
+          return valB - valA;
+        }
+        if (sortMode === "RATING_ASC") {
+          const rA = getGameRatingSummary(gidA).avg;
+          const rB = getGameRatingSummary(gidB).avg;
+          const valA = rA === null ? Number.POSITIVE_INFINITY : rA;
+          const valB = rB === null ? Number.POSITIVE_INFINITY : rB;
+          return valA - valB;
+        }
+        if (sortMode === "AWARDS_DESC") {
+          const awA = (db.AWARD || []).filter(aw => pickField(aw, ["GAME_ID"]) === gidA).length;
+          const awB = (db.AWARD || []).filter(aw => pickField(aw, ["GAME_ID"]) === gidB).length;
+          return awB - awA;
+        }
+        return 0;
+      });
+
+      if (sorted.length === 0) {
         grid.innerHTML = `<div class="col-span-full text-center py-12 text-steam-muted bg-steam-dark/50 rounded-xl border border-slate-800">目前沒有符合條件的遊戲資料</div>`;
         return;
       }
 
-      grid.innerHTML = filtered.map(g => {
+      grid.innerHTML = sorted.map(g => {
         const gid = pickField(g, ["GAME_ID"]);
         const title = pickField(g, ["GAME_NAME", "TITLE", "NAME"], gid);
-        const price = pickField(g, ["PRICE", "GAME_PRICE"], "免費 / 未定價");
+        const rawPrice = pickField(g, ["PRICE", "GAME_PRICE"], "");
+        const numericPrice = parsePriceValue(rawPrice);
+        const priceLabel = rawPrice === ""
+          ? "未定價"
+          : numericPrice === 0
+            ? "免費遊玩"
+            : numericPrice !== null
+              ? `HK$ ${numericPrice}`
+              : rawPrice;
+
         const devId = pickField(g, ["DEV_ID"]);
         const devObj = (db.DEVELOPER || []).find(d => pickField(d, ["DEV_ID"]) === devId);
         const devName = devObj ? pickField(devObj, ["DEV_NAME", "NAME"], devId) : (devId || "未知開發商");
@@ -503,7 +605,7 @@
           return c ? pickField(c, ["CAT_NAME", "NAME"], cid) : cid;
         });
 
-        const ratings = (db.RATING || []).filter(r => pickField(r, ["GAME_ID"]) === gid);
+        const ratingInfo = getGameRatingSummary(gid);
         const awards = (db.AWARD || []).filter(a => pickField(a, ["GAME_ID"]) === gid);
         const inWishlist = (db.WISHLIST || []).some(w => pickField(w, ["PLA_ID"]) === currentPlayerId && pickField(w, ["GAME_ID"]) === gid);
 
@@ -517,7 +619,7 @@
                   <p class="text-xs text-steam-muted">開發商：${devName}</p>
                 </div>
                 <span class="px-2.5 py-1 rounded bg-steam-card text-steam-green font-bold text-xs whitespace-nowrap">
-                  ${isNaN(Number(price)) ? price : "HK$ " + price}
+                  ${priceLabel}
                 </span>
               </div>
 
@@ -530,7 +632,12 @@
             </div>
 
             <div class="bg-slate-900/80 px-5 py-3 border-t border-slate-800 flex items-center justify-between gap-2">
-              <span class="text-xs text-steam-muted">💬 ${ratings.length} 則評價</span>
+              <div class="text-xs flex items-center gap-1.5">
+                <span class="font-bold ${ratingInfo.avg !== null ? "text-amber-300" : "text-steam-muted"}">
+                  ★ ${ratingInfo.avgText}
+                </span>
+                <span class="text-steam-muted">(${ratingInfo.count} 則評價)</span>
+              </div>
               <div class="flex items-center gap-2">
                 <button onclick="toggleWishlist('${gid}')" class="px-2.5 py-1 rounded text-xs font-medium border transition cursor-pointer ${
                   inWishlist
@@ -583,10 +690,11 @@
       const title = pickField(game, ["GAME_NAME", "TITLE", "NAME"], gameId);
       const release = pickField(game, ["RELEASE_DATE", "DATE"], "未標明");
       const price = pickField(game, ["PRICE"], "未定價");
+      const ratingInfo = getGameRatingSummary(gameId);
 
       document.getElementById("modal-game-id").textContent = gameId;
       document.getElementById("modal-game-title").textContent = title;
-      document.getElementById("modal-game-meta").textContent = `發行日期：${release} ｜ 價格：${price}`;
+      document.getElementById("modal-game-meta").textContent = `發行日期：${release} ｜ 價格：${price} ｜ 綜合評分：${ratingInfo.avgText} (${ratingInfo.count} 則)`;
 
       const dlcs = (db.DLC || []).filter(d => pickField(d, ["GAME_ID"]) === gameId);
       const reqs = (db.SYSTEM_REQUIREMENT || []).filter(s => pickField(s, ["GAME_ID"]) === gameId);
