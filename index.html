@@ -89,7 +89,7 @@
 
     <!-- ==================== 分頁 1：商店大廳 ==================== -->
     <section id="tab-store" class="space-y-6">
-      <!-- 搜尋、排序與分類列 -->
+      <!-- 搜尋、排序與多選分類列 -->
       <div class="bg-steam-dark/80 border border-slate-800 rounded-xl p-4 space-y-3">
         <div class="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
           <!-- 搜尋框 -->
@@ -111,9 +111,28 @@
           </div>
         </div>
 
-        <!-- 分類標籤 -->
-        <div class="flex items-center gap-2 overflow-x-auto pb-1" id="category-pills">
-          <!-- 動態產生分類按鈕 -->
+        <!-- 多選分類標籤列 -->
+        <div class="space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2">
+              <span class="text-steam-muted">遊戲分類（可多選）：</span>
+              <span id="selected-cat-count" class="text-steam-blue font-semibold">目前顯示全部</span>
+            </div>
+            <!-- 多選匹配模式切換（聯集 OR / 交集 AND） -->
+            <div id="cat-match-mode-box" class="hidden flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1">
+              <span class="text-[11px] text-steam-muted">多選條件：</span>
+              <button type="button" onclick="setCategoryMatchMode('OR')" id="mode-or-btn" class="px-2 py-0.5 rounded text-[11px] font-bold bg-steam-blue text-steam-dark cursor-pointer">
+                符合任一 (OR)
+              </button>
+              <button type="button" onclick="setCategoryMatchMode('AND')" id="mode-and-btn" class="px-2 py-0.5 rounded text-[11px] font-medium text-slate-300 hover:text-white cursor-pointer">
+                同時符合全部 (AND)
+              </button>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2" id="category-pills">
+            <!-- 動態產生多選分類按鈕 -->
+          </div>
         </div>
       </div>
 
@@ -265,7 +284,9 @@
     TABLE_NAMES.forEach(t => db[t] = []);
 
     let currentPlayerId = "";
-    let selectedCategory = "ALL";
+    // 改為多選集合（空 Set 代表「全部分類」）
+    let selectedCategories = new Set();
+    let categoryMatchMode = "OR"; // "OR" = 符合任一所選分類，"AND" = 同時符合所有所選分類
 
     // 工具：智能搵欄位值
     function pickField(row, candidates, fallback = "") {
@@ -490,30 +511,81 @@
       document.getElementById("stat-posts").textContent = (db.COMMUNITY || []).length;
     }
 
+    // 渲染多選分類按鈕列
     function renderCategoryPills() {
       const container = document.getElementById("category-pills");
+      const countEl = document.getElementById("selected-cat-count");
+      const modeBox = document.getElementById("cat-match-mode-box");
       const cats = db.CATEGORY || [];
-      const pills = [{ id: "ALL", name: "全部分類" }, ...cats.map(c => ({
-        id: pickField(c, ["CAT_ID"]),
-        name: pickField(c, ["CAT_NAME", "NAME"], pickField(c, ["CAT_ID"]))
-      }))];
 
-      container.innerHTML = pills.map(p => `
-        <button onclick="selectCategory('${p.id}')" class="px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition cursor-pointer ${
-          selectedCategory === p.id
-            ? "bg-steam-blue text-steam-dark font-bold"
-            : "bg-slate-800 text-slate-300 hover:bg-slate-700"
-        }">${p.name}</button>
-      `).join("");
+      const isAll = selectedCategories.size === 0;
+      countEl.textContent = isAll ? "目前顯示全部" : `已選 ${selectedCategories.size} 個分類`;
+      modeBox.classList.toggle("hidden", selectedCategories.size < 2);
+
+      // 更新 OR / AND 按鈕樣式
+      const orBtn = document.getElementById("mode-or-btn");
+      const andBtn = document.getElementById("mode-and-btn");
+      if (categoryMatchMode === "OR") {
+        orBtn.className = "px-2 py-0.5 rounded text-[11px] font-bold bg-steam-blue text-steam-dark cursor-pointer";
+        andBtn.className = "px-2 py-0.5 rounded text-[11px] font-medium text-slate-300 hover:text-white cursor-pointer";
+      } else {
+        andBtn.className = "px-2 py-0.5 rounded text-[11px] font-bold bg-steam-blue text-steam-dark cursor-pointer";
+        orBtn.className = "px-2 py-0.5 rounded text-[11px] font-medium text-slate-300 hover:text-white cursor-pointer";
+      }
+
+      const allBtnHtml = `
+        <button type="button" onclick="clearCategorySelection()" class="px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition cursor-pointer border ${
+          isAll
+            ? "bg-steam-blue border-steam-blue text-steam-dark font-bold"
+            : "bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800"
+        }">全部分類${!isAll ? " (清除)" : ""}</button>
+      `;
+
+      const catBtnsHtml = cats.map(c => {
+        const id = pickField(c, ["CAT_ID"]);
+        const name = pickField(c, ["CAT_NAME", "NAME"], id);
+        const active = selectedCategories.has(id);
+        return `
+          <button type="button" onclick="toggleCategory('${id}')" class="px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition cursor-pointer border flex items-center gap-1.5 ${
+            active
+              ? "bg-steam-blue/95 border-steam-blue text-steam-dark font-bold shadow-xs"
+              : "bg-slate-800/90 border-slate-700 text-slate-300 hover:bg-slate-700"
+          }">
+            <span>${active ? "✓" : "+"}</span>
+            <span>${name}</span>
+          </button>
+        `;
+      }).join("");
+
+      container.innerHTML = allBtnHtml + catBtnsHtml;
     }
 
-    function selectCategory(catId) {
-      selectedCategory = catId;
+    // 切換單個分類的選取狀態（支援多選）
+    function toggleCategory(catId) {
+      if (selectedCategories.has(catId)) {
+        selectedCategories.delete(catId);
+      } else {
+        selectedCategories.add(catId);
+      }
       renderCategoryPills();
       renderStore();
     }
 
-    // 渲染商店大廳（支援篩選 + 多方向排序）
+    // 清除所有已選分類，回到顯示全部
+    function clearCategorySelection() {
+      selectedCategories.clear();
+      renderCategoryPills();
+      renderStore();
+    }
+
+    // 設定多選條件模式（OR / AND）
+    function setCategoryMatchMode(mode) {
+      categoryMatchMode = mode;
+      renderCategoryPills();
+      renderStore();
+    }
+
+    // 渲染商店大廳（支援關鍵字 + 多選分類 + 多方向排序）
     function renderStore() {
       const grid = document.getElementById("store-grid");
       const keyword = (document.getElementById("store-search").value || "").toLowerCase().trim();
@@ -528,10 +600,32 @@
         if (keyword && !gid.toLowerCase().includes(keyword) && !title.includes(keyword) && !desc.includes(keyword)) {
           return false;
         }
-        if (selectedCategory !== "ALL") {
-          const links = (db.GAME_CATEGORY || []).filter(gc => pickField(gc, ["GAME_ID"]) === gid);
-          if (!links.some(gc => pickField(gc, ["CAT_ID"]) === selectedCategory)) return false;
+
+        if (selectedCategories.size > 0) {
+          const gameCatIds = new Set(
+            (db.GAME_CATEGORY || [])
+              .filter(gc => pickField(gc, ["GAME_ID"]) === gid)
+              .map(gc => pickField(gc, ["CAT_ID"]))
+          );
+
+          if (categoryMatchMode === "AND") {
+            // 必須同時包含所有勾選的分類
+            for (const reqCat of selectedCategories) {
+              if (!gameCatIds.has(reqCat)) return false;
+            }
+          } else {
+            // 只要符合其中任何一個勾選的分類即可（預設）
+            let matchedAny = false;
+            for (const reqCat of selectedCategories) {
+              if (gameCatIds.has(reqCat)) {
+                matchedAny = true;
+                break;
+              }
+            }
+            if (!matchedAny) return false;
+          }
         }
+
         return true;
       });
 
@@ -577,7 +671,7 @@
       });
 
       if (sorted.length === 0) {
-        grid.innerHTML = `<div class="col-span-full text-center py-12 text-steam-muted bg-steam-dark/50 rounded-xl border border-slate-800">目前沒有符合條件的遊戲資料</div>`;
+        grid.innerHTML = `<div class="col-span-full text-center py-12 text-steam-muted bg-steam-dark/50 rounded-xl border border-slate-800">目前沒有符合所選分類或條件的遊戲資料</div>`;
         return;
       }
 
@@ -600,9 +694,15 @@
         const desc = pickField(g, ["DESCRIPTION", "DESC"], "點擊查看完整遊戲詳情、系統需求與玩家評價。");
 
         const catIds = (db.GAME_CATEGORY || []).filter(gc => pickField(gc, ["GAME_ID"]) === gid).map(gc => pickField(gc, ["CAT_ID"]));
-        const catNames = catIds.map(cid => {
+        const catBadges = catIds.map(cid => {
           const c = (db.CATEGORY || []).find(item => pickField(item, ["CAT_ID"]) === cid);
-          return c ? pickField(c, ["CAT_NAME", "NAME"], cid) : cid;
+          const cname = c ? pickField(c, ["CAT_NAME", "NAME"], cid) : cid;
+          const isMatched = selectedCategories.has(cid);
+          return `<span class="px-2 py-0.5 rounded text-[11px] ${
+            isMatched
+              ? "bg-steam-blue/25 border border-steam-blue/60 text-steam-blue font-semibold"
+              : "bg-slate-800 text-sky-300"
+          }">${cname}</span>`;
         });
 
         const ratingInfo = getGameRatingSummary(gid);
@@ -626,7 +726,7 @@
               <p class="text-xs text-slate-300 line-clamp-2 leading-relaxed">${desc}</p>
 
               <div class="flex flex-wrap gap-1.5">
-                ${catNames.map(cn => `<span class="px-2 py-0.5 rounded bg-slate-800 text-sky-300 text-[11px]">${cn}</span>`).join("")}
+                ${catBadges.join("")}
                 ${awards.length > 0 ? `<span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[11px]">🏆 ${awards.length} 項獎項</span>` : ""}
               </div>
             </div>
