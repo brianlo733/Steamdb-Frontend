@@ -89,8 +89,8 @@
 
     <!-- ==================== 分頁 1：商店大廳 ==================== -->
     <section id="tab-store" class="space-y-6">
-      <!-- 搜尋、排序與多選分類列 -->
-      <div class="bg-steam-dark/80 border border-slate-800 rounded-xl p-4 space-y-3">
+      <!-- 搜尋、排序、硬性篩選分類與偏好靠前排序列 -->
+      <div class="bg-steam-dark/80 border border-slate-800 rounded-xl p-4 space-y-4">
         <div class="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
           <!-- 搜尋框 -->
           <div class="relative flex-1">
@@ -111,16 +111,16 @@
           </div>
         </div>
 
-        <!-- 多選分類標籤列 -->
-        <div class="space-y-2">
+        <!-- 區塊 A：遊戲分類篩選（可多選，只顯示符合分類） -->
+        <div class="space-y-2 border-t border-slate-800/80 pt-3">
           <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div class="flex items-center gap-2">
-              <span class="text-steam-muted">遊戲分類（可多選）：</span>
+              <span class="text-steam-muted">遊戲分類篩選（可多選）：</span>
               <span id="selected-cat-count" class="text-steam-blue font-semibold">目前顯示全部</span>
             </div>
             <!-- 多選匹配模式切換（聯集 OR / 交集 AND） -->
             <div id="cat-match-mode-box" class="hidden flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1">
-              <span class="text-[11px] text-steam-muted">多選條件：</span>
+              <span class="text-[11px] text-steam-muted">篩選條件：</span>
               <button type="button" onclick="setCategoryMatchMode('OR')" id="mode-or-btn" class="px-2 py-0.5 rounded text-[11px] font-bold bg-steam-blue text-steam-dark cursor-pointer">
                 符合任一 (OR)
               </button>
@@ -132,6 +132,20 @@
 
           <div class="flex flex-wrap items-center gap-2" id="category-pills">
             <!-- 動態產生多選分類按鈕 -->
+          </div>
+        </div>
+
+        <!-- 區塊 B：偏向鍾意嘅遊戲（只靠前排列，唔會篩選走其他遊戲） -->
+        <div class="space-y-2 border-t border-slate-800/80 pt-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2">
+              <span class="text-amber-300 font-semibold">🎯 偏向鍾意（只排前、唔隱藏其他遊戲）：</span>
+              <span id="preferred-cat-summary" class="text-steam-muted">未設定偏向（維持一般排序）</span>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2" id="preferred-pills">
+            <!-- 動態產生偏向分類按鈕 -->
           </div>
         </div>
       </div>
@@ -284,9 +298,11 @@
     TABLE_NAMES.forEach(t => db[t] = []);
 
     let currentPlayerId = "";
-    // 改為多選集合（空 Set 代表「全部分類」）
+    // 硬性篩選分類（可多選，空 Set 代表唔篩選分類）
     let selectedCategories = new Set();
-    let categoryMatchMode = "OR"; // "OR" = 符合任一所選分類，"AND" = 同時符合所有所選分類
+    let categoryMatchMode = "OR"; // "OR" | "AND"
+    // 偏向鍾意嘅分類（可多選，只令符合嘅遊戲靠前，唔會隱藏其他遊戲）
+    let preferredCategories = new Set();
 
     // 工具：智能搵欄位值
     function pickField(row, candidates, fallback = "") {
@@ -305,6 +321,26 @@
         }
       }
       return fallback;
+    }
+
+    // 取得某隻遊戲所屬嘅分類 ID Set
+    function getGameCategoryIdSet(gameId) {
+      return new Set(
+        (db.GAME_CATEGORY || [])
+          .filter(gc => pickField(gc, ["GAME_ID"]) === gameId)
+          .map(gc => pickField(gc, ["CAT_ID"]))
+      );
+    }
+
+    // 計算遊戲符合幾多個「偏向鍾意」分類（越高越靠前，0 代表未中偏向但仍會顯示）
+    function getGamePreferenceScore(gameId) {
+      if (preferredCategories.size === 0) return 0;
+      const gameCatIds = getGameCategoryIdSet(gameId);
+      let score = 0;
+      for (const prefCat of preferredCategories) {
+        if (gameCatIds.has(prefCat)) score += 1;
+      }
+      return score;
     }
 
     // 解析價格數值（免費／0 轉成 0，未知價錢回傳 null）
@@ -499,6 +535,7 @@
     function renderAllViews() {
       renderStats();
       renderCategoryPills();
+      renderPreferredPills();
       renderStore();
       renderLibrary();
       renderCommunity();
@@ -511,7 +548,7 @@
       document.getElementById("stat-posts").textContent = (db.COMMUNITY || []).length;
     }
 
-    // 渲染多選分類按鈕列
+    // 渲染硬性分類篩選列
     function renderCategoryPills() {
       const container = document.getElementById("category-pills");
       const countEl = document.getElementById("selected-cat-count");
@@ -519,10 +556,9 @@
       const cats = db.CATEGORY || [];
 
       const isAll = selectedCategories.size === 0;
-      countEl.textContent = isAll ? "目前顯示全部" : `已選 ${selectedCategories.size} 個分類`;
+      countEl.textContent = isAll ? "目前顯示全部" : `已篩選 ${selectedCategories.size} 個分類`;
       modeBox.classList.toggle("hidden", selectedCategories.size < 2);
 
-      // 更新 OR / AND 按鈕樣式
       const orBtn = document.getElementById("mode-or-btn");
       const andBtn = document.getElementById("mode-and-btn");
       if (categoryMatchMode === "OR") {
@@ -560,7 +596,6 @@
       container.innerHTML = allBtnHtml + catBtnsHtml;
     }
 
-    // 切換單個分類的選取狀態（支援多選）
     function toggleCategory(catId) {
       if (selectedCategories.has(catId)) {
         selectedCategories.delete(catId);
@@ -571,21 +606,73 @@
       renderStore();
     }
 
-    // 清除所有已選分類，回到顯示全部
     function clearCategorySelection() {
       selectedCategories.clear();
       renderCategoryPills();
       renderStore();
     }
 
-    // 設定多選條件模式（OR / AND）
     function setCategoryMatchMode(mode) {
       categoryMatchMode = mode;
       renderCategoryPills();
       renderStore();
     }
 
-    // 渲染商店大廳（支援關鍵字 + 多選分類 + 多方向排序）
+    // 渲染「偏向鍾意」按鈕列（只靠前排列，唔篩選走其他遊戲）
+    function renderPreferredPills() {
+      const container = document.getElementById("preferred-pills");
+      const summaryEl = document.getElementById("preferred-cat-summary");
+      const cats = db.CATEGORY || [];
+
+      const hasPref = preferredCategories.size > 0;
+      summaryEl.textContent = hasPref
+        ? `已選 ${preferredCategories.size} 個偏向（符合者優先排前，其他遊戲仍會顯示）`
+        : "未設定偏向（維持一般排序）";
+
+      const clearPrefHtml = `
+        <button type="button" onclick="clearPreferredCategories()" class="px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition cursor-pointer border ${
+          !hasPref
+            ? "bg-amber-400/20 border-amber-400/50 text-amber-200 font-semibold"
+            : "bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800"
+        }">清除偏向${hasPref ? " (" + preferredCategories.size + ")" : ""}</button>
+      `;
+
+      const prefBtnsHtml = cats.map(c => {
+        const id = pickField(c, ["CAT_ID"]);
+        const name = pickField(c, ["CAT_NAME", "NAME"], id);
+        const active = preferredCategories.has(id);
+        return `
+          <button type="button" onclick="togglePreferredCategory('${id}')" class="px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition cursor-pointer border flex items-center gap-1.5 ${
+            active
+              ? "bg-amber-400 border-amber-300 text-steam-dark font-bold shadow-xs"
+              : "bg-slate-800/80 border-slate-700 text-slate-300 hover:border-amber-400/40 hover:text-amber-200"
+          }">
+            <span>${active ? "★" : "☆"}</span>
+            <span>${name}</span>
+          </button>
+        `;
+      }).join("");
+
+      container.innerHTML = clearPrefHtml + prefBtnsHtml;
+    }
+
+    function togglePreferredCategory(catId) {
+      if (preferredCategories.has(catId)) {
+        preferredCategories.delete(catId);
+      } else {
+        preferredCategories.add(catId);
+      }
+      renderPreferredPills();
+      renderStore();
+    }
+
+    function clearPreferredCategories() {
+      preferredCategories.clear();
+      renderPreferredPills();
+      renderStore();
+    }
+
+    // 渲染商店大廳（關鍵字 + 硬性分類篩選 + 偏向置頂排序 + 次要排序）
     function renderStore() {
       const grid = document.getElementById("store-grid");
       const keyword = (document.getElementById("store-search").value || "").toLowerCase().trim();
@@ -602,19 +689,12 @@
         }
 
         if (selectedCategories.size > 0) {
-          const gameCatIds = new Set(
-            (db.GAME_CATEGORY || [])
-              .filter(gc => pickField(gc, ["GAME_ID"]) === gid)
-              .map(gc => pickField(gc, ["CAT_ID"]))
-          );
-
+          const gameCatIds = getGameCategoryIdSet(gid);
           if (categoryMatchMode === "AND") {
-            // 必須同時包含所有勾選的分類
             for (const reqCat of selectedCategories) {
               if (!gameCatIds.has(reqCat)) return false;
             }
           } else {
-            // 只要符合其中任何一個勾選的分類即可（預設）
             let matchedAny = false;
             for (const reqCat of selectedCategories) {
               if (gameCatIds.has(reqCat)) {
@@ -629,11 +709,18 @@
         return true;
       });
 
-      // 按選擇嘅方向排序
       const sorted = [...filtered].sort((a, b) => {
         const gidA = pickField(a, ["GAME_ID"]);
         const gidB = pickField(b, ["GAME_ID"]);
 
+        // 1. 優先按「偏向鍾意」符合度由高至低靠前（唔會篩走其他遊戲）
+        if (preferredCategories.size > 0) {
+          const prefA = getGamePreferenceScore(gidA);
+          const prefB = getGamePreferenceScore(gidB);
+          if (prefB !== prefA) return prefB - prefA;
+        }
+
+        // 2. 相同偏向度（或未設偏向）時，按所選排序方向排列
         if (sortMode === "PRICE_ASC") {
           const pA = parsePriceValue(pickField(a, ["PRICE", "GAME_PRICE"], ""));
           const pB = parsePriceValue(pickField(b, ["PRICE", "GAME_PRICE"], ""));
@@ -671,7 +758,7 @@
       });
 
       if (sorted.length === 0) {
-        grid.innerHTML = `<div class="col-span-full text-center py-12 text-steam-muted bg-steam-dark/50 rounded-xl border border-slate-800">目前沒有符合所選分類或條件的遊戲資料</div>`;
+        grid.innerHTML = `<div class="col-span-full text-center py-12 text-steam-muted bg-steam-dark/50 rounded-xl border border-slate-800">目前沒有符合搜尋或分類篩選條件的遊戲資料</div>`;
         return;
       }
 
@@ -697,25 +784,34 @@
         const catBadges = catIds.map(cid => {
           const c = (db.CATEGORY || []).find(item => pickField(item, ["CAT_ID"]) === cid);
           const cname = c ? pickField(c, ["CAT_NAME", "NAME"], cid) : cid;
-          const isMatched = selectedCategories.has(cid);
+          const isPref = preferredCategories.has(cid);
+          const isFiltered = selectedCategories.has(cid);
           return `<span class="px-2 py-0.5 rounded text-[11px] ${
-            isMatched
-              ? "bg-steam-blue/25 border border-steam-blue/60 text-steam-blue font-semibold"
-              : "bg-slate-800 text-sky-300"
-          }">${cname}</span>`;
+            isPref
+              ? "bg-amber-400/20 border border-amber-400/50 text-amber-200 font-semibold"
+              : isFiltered
+                ? "bg-steam-blue/25 border border-steam-blue/60 text-steam-blue font-semibold"
+                : "bg-slate-800 text-sky-300"
+          }">${isPref ? "★ " : ""}${cname}</span>`;
         });
 
+        const prefScore = getGamePreferenceScore(gid);
         const ratingInfo = getGameRatingSummary(gid);
         const awards = (db.AWARD || []).filter(a => pickField(a, ["GAME_ID"]) === gid);
         const inWishlist = (db.WISHLIST || []).some(w => pickField(w, ["PLA_ID"]) === currentPlayerId && pickField(w, ["GAME_ID"]) === gid);
 
         return `
-          <div class="bg-steam-dark border border-slate-800 hover:border-steam-blue/60 rounded-xl overflow-hidden flex flex-col justify-between transition shadow-md">
+          <div class="bg-steam-dark border ${
+            prefScore > 0 ? "border-amber-400/50" : "border-slate-800"
+          } hover:border-steam-blue/60 rounded-xl overflow-hidden flex flex-col justify-between transition shadow-md">
             <div class="p-5 space-y-3">
               <div class="flex items-start justify-between gap-2">
                 <div>
-                  <span class="text-[11px] font-mono text-steam-blue">${gid}</span>
-                  <h3 class="text-lg font-bold text-white leading-snug">${title}</h3>
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-[11px] font-mono text-steam-blue">${gid}</span>
+                    ${prefScore > 0 ? `<span class="px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 text-[10px] font-bold">🎯 符合 ${prefScore} 個偏向</span>` : ""}
+                  </div>
+                  <h3 class="text-lg font-bold text-white leading-snug mt-0.5">${title}</h3>
                   <p class="text-xs text-steam-muted">開發商：${devName}</p>
                 </div>
                 <span class="px-2.5 py-1 rounded bg-steam-card text-steam-green font-bold text-xs whitespace-nowrap">
